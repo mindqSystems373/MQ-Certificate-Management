@@ -12,9 +12,42 @@ function getTransporter() {
       port: Number(process.env.SMTP_PORT || 587),
       secure: Number(process.env.SMTP_PORT) === 465,
       auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+      // Gmail's SMTP relay occasionally stalls or rate-limits connections
+      // from shared serverless IP ranges (Vercel's), especially under a
+      // burst of approvals. Without these, a stalled handshake could hang
+      // most of the way to the function's own 30s budget before failing —
+      // these cap it well short of that, so sendWithRetry below actually
+      // gets a chance to retry within the same request instead of the
+      // whole function just timing out.
+      connectionTimeout: 8_000,
+      greetingTimeout: 8_000,
+      socketTimeout: 8_000,
     });
   }
   return transporter;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Every "confirmation mail isn't sending" report so far has turned out to be
+// a single transient SMTP hiccup (Gmail momentarily refusing/dropping the
+// connection) on a path that had zero retries — it would fail once, get
+// silently swallowed by the caller's try/catch, and that student would just
+// never get their mail with no record anywhere that anything went wrong.
+// Retrying a couple of times recovers from the transient case automatically;
+// the caller still decides what to do (and now also logs it — see
+// studentController.js) if every attempt genuinely fails.
+async function sendWithRetry(mailOptions, attempts = 2) {
+  let lastErr;
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return await getTransporter().sendMail(mailOptions);
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts - 1) await sleep(800);
+    }
+  }
+  throw lastErr;
 }
 
 /**
@@ -31,7 +64,7 @@ async function sendCertificateEmail({ to, studentName, certificateNumber, pdfBuf
     return { simulated: true, to };
   }
 
-  await getTransporter().sendMail({
+  await sendWithRetry({
     from: process.env.SMTP_FROM || 'Mind Q Systems <no-reply@mindq.example>',
     to,
     subject: `Your Mind Q Systems Certificate (${certificateNumber})`,
@@ -70,7 +103,7 @@ Mind Q admin team`;
 <p>Regards,<br/><strong>Mind Q admin team</strong></p>
 </div>`;
 
-  await getTransporter().sendMail({
+  await sendWithRetry({
     from: process.env.SMTP_FROM || 'Mind Q Systems <no-reply@mindq.example>',
     to,
     subject: 'Generate Certificate from Mind Q Systems',
@@ -150,7 +183,7 @@ ${row('Verification Link', `<a href="${verifyUrl}">${verifyUrl}</a>`)}
 </table>
 </div>`;
 
-  await getTransporter().sendMail({
+  await sendWithRetry({
     from: process.env.SMTP_FROM || 'Mind Q Systems <no-reply@mindq.example>',
     to,
     subject: 'Mind Q Systems Student Course Completion Certificate',

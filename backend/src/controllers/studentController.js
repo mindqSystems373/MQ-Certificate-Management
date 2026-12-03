@@ -95,11 +95,23 @@ const createStudent = asyncHandler(async (req, res) => {
   });
 
   // Best-effort: a mail hiccup shouldn't fail the submission itself — the
-  // student record (and Management's pending queue) is already saved either way.
+  // student record (and Management's pending queue) is already saved either
+  // way. sendAcknowledgmentEmail already retries transient SMTP failures
+  // once internally (see emailService.js); if it still fails after that,
+  // log it to ActivityLog (not just console.error, which nobody can see on
+  // a Hobby-plan Vercel project) so it actually shows up in the dashboard's
+  // Recent Activity instead of silently vanishing.
   try {
     await sendAcknowledgmentEmail({ to: email, studentName: fullName });
   } catch (err) {
     console.error('Acknowledgment email failed:', err.message);
+    await ActivityLog.create({
+      type: 'email_failed',
+      actor: req.admin._id,
+      actorName: req.admin.name,
+      description: `Acknowledgment email to ${email} failed for ${fullName}: ${err.message}`,
+      meta: { studentId: student._id, email, kind: 'acknowledgment' },
+    });
   }
 
   sendSuccess(res, 201, 'Details sent to management for approval', { student });
@@ -180,6 +192,13 @@ const approveStudents = asyncHandler(async (req, res) => {
         });
       } catch (err) {
         console.error('Certificate-issued email failed:', err.message);
+        await ActivityLog.create({
+          type: 'email_failed',
+          actor: req.admin._id,
+          actorName: req.admin.name,
+          description: `Certificate email to ${student.email} failed for ${student.fullName} (${certificateNumber}): ${err.message}. Use "Resend Certificate" to retry.`,
+          meta: { certificateNumber, studentId: student._id, email: student.email, kind: 'certificate_issued' },
+        });
       }
 
       approved.push({ studentId, certificateNumber, fullName: student.fullName });

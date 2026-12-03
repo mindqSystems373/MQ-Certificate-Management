@@ -16,6 +16,7 @@ const activityLogSchema = new mongoose.Schema(
         'certificate_searched',
         'certificate_downloaded',
         'certificate_resent',
+        'email_failed',
         'course_saved',
         'faculty_saved',
         'grade_saved',
