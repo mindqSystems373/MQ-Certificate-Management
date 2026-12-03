@@ -1,0 +1,13 @@
+# This is the Hostinger/Apache equivalent of the frontend's vercel.json
+# rewrite rule, needed because this is a client-side-routed React SPA: a
+# direct hit to any route other than "/" (a page refresh, a shared link, a
+# QR code landing on /verification) has no matching file on disk and must
+# fall through to index.html so React Router can take over, instead of a
+# raw 404 from the webserver.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^ index.html [L]
+</IfModule>
